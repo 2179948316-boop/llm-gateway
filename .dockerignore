@@ -1,0 +1,15 @@
+.git
+.gitignore
+.idea
+.vscode
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.env
+data/
+monitoring/
+tests/
+README.md
+LICENSE
+requirements-dev.txt

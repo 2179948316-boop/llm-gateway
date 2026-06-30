@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Gateway Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0f1117;--card:#1a1d29;--border:#2a2d3a;
+  --text:#e4e6eb;--text2:#8b8fa3;
+  --blue:#4f8ff7;--green:#22c55e;--red:#ef4444;--yellow:#eab308;--purple:#a855f7;
+}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--text);min-height:100vh}
+.container{max-width:1200px;margin:0 auto;padding:20px}
+
+/* Header */
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid var(--border)}
+.header h1{font-size:20px;font-weight:600}
+.header-right{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--text2)}
+.status-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.status-dot.ok{background:var(--green)}
+.status-dot.err{background:var(--red)}
+
+/* Cards */
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px}
+.card-label{font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px}
+.card-value{font-size:28px;font-weight:700}
+.card-value.blue{color:var(--blue)}
+.card-value.green{color:var(--green)}
+.card-value.purple{color:var(--purple)}
+
+/* Charts row */
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px}
+.chart-box{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px}
+.chart-box h3{font-size:14px;font-weight:500;margin-bottom:16px;color:var(--text2)}
+.chart-container{position:relative;height:220px}
+
+/* Table */
+.table-box{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:24px}
+.table-box h3{font-size:14px;font-weight:500;margin-bottom:16px;color:var(--text2)}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:12px;color:var(--text2);text-transform:uppercase;letter-spacing:0.5px;padding:8px 12px;border-bottom:1px solid var(--border)}
+td{padding:10px 12px;font-size:14px;border-bottom:1px solid var(--border)}
+.badge{padding:3px 10px;border-radius:12px;font-size:12px;font-weight:500;color:#fff}
+.badge-closed{background:var(--green)}
+.badge-open{background:var(--red)}
+.badge-half_open{background:var(--yellow);color:#000}
+
+/* Cache section */
+.cache-box{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;display:flex;align-items:center;justify-content:space-between}
+.cache-box h3{font-size:14px;font-weight:500;color:var(--text2)}
+.cache-info{display:flex;align-items:center;gap:20px}
+.cache-count{font-size:24px;font-weight:700;color:var(--blue)}
+.btn{padding:8px 20px;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--red);cursor:pointer;font-size:13px;transition:all .2s}
+.btn:hover{background:var(--red);color:#fff;border-color:var(--red)}
+
+/* Toast */
+.toast{position:fixed;bottom:20px;right:20px;padding:12px 24px;border-radius:8px;background:var(--green);color:#fff;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:100}
+.toast.show{opacity:1}
+
+@media(max-width:768px){
+  .cards{grid-template-columns:repeat(2,1fr)}
+  .charts{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <!-- Header -->
+  <div class="header">
+    <h1>LLM Gateway Dashboard</h1>
+    <div class="header-right">
+      <span class="status-dot ok" id="statusDot"></span>
+      <span id="lastUpdate">--</span>
+    </div>
+  </div>
+
+  <!-- Overview Cards -->
+  <div class="cards">
+    <div class="card">
+      <div class="card-label">Total Requests</div>
+      <div class="card-value blue" id="totalRequests">0</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Avg Latency</div>
+      <div class="card-value" id="avgLatency">0 ms</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Cache Hit Rate</div>
+      <div class="card-value green" id="cacheHitRate">0%</div>
+    </div>
+    <div class="card">
+      <div class="card-label">Uptime</div>
+      <div class="card-value purple" id="uptime">--</div>
+    </div>
+  </div>
+
+  <!-- Charts -->
+  <div class="charts">
+    <div class="chart-box">
+      <h3>Tier Distribution</h3>
+      <div class="chart-container"><canvas id="tierChart"></canvas></div>
+    </div>
+    <div class="chart-box">
+      <h3>Model Usage</h3>
+      <div class="chart-container"><canvas id="modelChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Circuit Breaker Table -->
+  <div class="table-box">
+    <h3>Circuit Breaker Status</h3>
+    <table>
+      <thead><tr><th>Model</th><th>State</th></tr></thead>
+      <tbody id="cbTableBody">
+        <tr><td colspan="2" style="color:var(--text2)">Loading...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Cache Management -->
+  <div class="cache-box">
+    <div class="cache-info">
+      <h3>Semantic Cache</h3>
+      <span class="cache-count" id="cacheCount">0</span>
+      <span style="color:var(--text2);font-size:13px">entries</span>
+    </div>
+    <button class="btn" onclick="clearCache()">Clear Cache</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const REFRESH = 5000;
+let tierChart, modelChart;
+
+// Chart.js dark theme
+Chart.defaults.color = '#8b8fa3';
+Chart.defaults.borderColor = '#2a2d3a';
+
+function initCharts() {
+  const tierCtx = document.getElementById('tierChart').getContext('2d');
+  tierChart = new Chart(tierCtx, {
+    type: 'doughnut',
+    data: {
+      labels: ['Tier 1 (Light)', 'Tier 2 (Medium)', 'Tier 3 (Heavy)'],
+      datasets: [{
+        data: [0, 0, 0],
+        backgroundColor: ['#4f8ff7', '#a855f7', '#ef4444'],
+        borderWidth: 0,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: {
+        legend: { position: 'bottom', labels: { padding: 16, usePointStyle: true, pointStyleWidth: 10 } }
+      },
+      cutout: '65%',
+    }
+  });
+
+  const modelCtx = document.getElementById('modelChart').getContext('2d');
+  modelChart = new Chart(modelCtx, {
+    type: 'bar',
+    data: { labels: [], datasets: [{ label: 'Requests', data: [], backgroundColor: '#4f8ff7', borderRadius: 6 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      indexAxis: 'y',
+      scales: {
+        x: { grid: { color: '#2a2d3a' }, ticks: { color: '#8b8fa3' } },
+        y: { grid: { display: false }, ticks: { color: '#e4e6eb' } }
+      },
+      plugins: { legend: { display: false } }
+    }
+  });
+}
+
+function formatUptime(seconds) {
+  if (seconds < 60) return seconds + 's';
+  if (seconds < 3600) return Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's';
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h + 'h ' + m + 'm';
+}
+
+function updateCards(stats) {
+  document.getElementById('totalRequests').textContent = stats.total_requests.toLocaleString();
+  document.getElementById('avgLatency').textContent = stats.avg_latency_ms + ' ms';
+  document.getElementById('cacheHitRate').textContent = stats.cache_hit_rate;
+  document.getElementById('uptime').textContent = formatUptime(stats.uptime_seconds);
+}
+
+function updateTierChart(tier) {
+  tierChart.data.datasets[0].data = [tier['1'] || 0, tier['2'] || 0, tier['3'] || 0];
+  tierChart.update('none');
+}
+
+function updateModelChart(usage) {
+  const labels = Object.keys(usage);
+  const data = Object.values(usage);
+  modelChart.data.labels = labels;
+  modelChart.data.datasets[0].data = data;
+  modelChart.update('none');
+}
+
+function stateBadge(state) {
+  const cls = 'badge badge-' + state;
+  return '<span class="' + cls + '">' + state + '</span>';
+}
+
+function updateCircuitBreakerTable(cb) {
+  const tbody = document.getElementById('cbTableBody');
+  const breakers = cb.circuit_breakers || {};
+  const models = Object.keys(breakers);
+  if (models.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="2" style="color:var(--text2)">No models registered</td></tr>';
+    return;
+  }
+  tbody.innerHTML = models.map(m =>
+    '<tr><td>' + m + '</td><td>' + stateBadge(breakers[m]) + '</td></tr>'
+  ).join('');
+}
+
+function updateCacheSection(cache) {
+  document.getElementById('cacheCount').textContent = cache.count || 0;
+}
+
+function updateTimestamp() {
+  const now = new Date();
+  document.getElementById('lastUpdate').textContent =
+    'Updated ' + now.toLocaleTimeString();
+  document.getElementById('statusDot').className = 'status-dot ok';
+}
+
+function showError() {
+  document.getElementById('statusDot').className = 'status-dot err';
+  document.getElementById('lastUpdate').textContent = 'Connection error';
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+async function refreshAll() {
+  try {
+    const [stats, cb, cache] = await Promise.all([
+      fetch('/admin/stats').then(r => r.json()),
+      fetch('/admin/circuit-breakers').then(r => r.json()),
+      fetch('/admin/cache/stats').then(r => r.json()),
+    ]);
+    updateCards(stats);
+    updateTierChart(stats.tier_distribution);
+    updateModelChart(stats.model_usage);
+    updateCircuitBreakerTable(cb);
+    updateCacheSection(cache);
+    updateTimestamp();
+  } catch (e) {
+    showError();
+  }
+}
+
+async function clearCache() {
+  if (!confirm('Clear all semantic cache entries?')) return;
+  try {
+    await fetch('/admin/cache/clear', { method: 'POST' });
+    showToast('Cache cleared');
+    refreshAll();
+  } catch (e) {
+    showToast('Failed to clear cache');
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initCharts();
+  refreshAll();
+  setInterval(refreshAll, REFRESH);
+});
+</script>
+</body>
+</html>
